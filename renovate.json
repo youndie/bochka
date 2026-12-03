@@ -2,11 +2,13 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "description": [
     "The portfolio's Renovate configuration lives in sborka and is extended by name. What was here before was `config:recommended` and nothing else, and #157 and #158 are what that costs: one sborka release, 0.2.0.30, as two pull requests. The version is named in settings.gradle.kts and again in the catalog, and only a grouping rule makes them one change.",
-    "sborka's `automerge-harness` is extended second, so `github-actions` and `gradle-wrapper` updates merge themselves on green — with the exception below. The precondition holds, re-checked 2026-11-25: `check.yml` runs on every `pull_request`. This file used to say `publish.yml` runs on every push to `main`; it now runs on a tag, and `dockerhub.yaml` only by hand, and the docker actions they use are used by no pull request — those wait for a person."
+    "sborka's `automerge-harness` is extended second, so `github-actions` and `gradle-wrapper` updates merge themselves on green — with the exception below. The precondition holds, re-checked 2026-11-25: `check.yml` runs on every `pull_request`. This file used to say `publish.yml` runs on every push to `main`; it now runs on a tag, and `dockerhub.yaml` only by hand, and the docker actions they use are used by no pull request — those wait for a person.",
+    "sborka's `automerge-own` is extended third (2026-12-03), so non-major bumps of the portfolio's own artefacts (`io.github.youndie.*`) merge themselves on green, the way the harness does. Both of its preconditions were checked on `main` that day: a pull request runs the build, and a merge to `main` deploys nothing by itself. A rule below the extends that names one of these artefacts still wins."
   ],
   "extends": [
     "github>youndie/sborka",
-    "github>youndie/sborka:automerge-harness"
+    "github>youndie/sborka:automerge-harness",
+    "github>youndie/sborka:automerge-own"
   ],
   "packageRules": [
     {
