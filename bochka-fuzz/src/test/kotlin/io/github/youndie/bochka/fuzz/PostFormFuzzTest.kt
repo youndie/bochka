@@ -47,7 +47,7 @@ class PostFormFuzzTest {
                     "reaches past ${data.size} bytes"
             }
             // Taken, because a window that is only checked is a window nobody proved readable.
-            data.copyOfRange(parsed.fileOffset, parsed.fileOffset + parsed.fileLength)
+            val _ = data.copyOfRange(parsed.fileOffset, parsed.fileOffset + parsed.fileLength)
         } else {
             check(parsed.fileLength == 0) { "no file, and yet ${parsed.fileLength} bytes of one" }
         }

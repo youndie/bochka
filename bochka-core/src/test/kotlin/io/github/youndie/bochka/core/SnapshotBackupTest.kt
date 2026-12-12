@@ -184,7 +184,7 @@ class SnapshotBackupTest {
                     // Best effort by design: a file the writer is creating right now may vanish
                     // between the walk and the copy, and a copier that dies on that would be
                     // reporting the race rather than the backup.
-                    runCatching { Files.copy(path, target, StandardCopyOption.REPLACE_EXISTING) }
+                    val _ = runCatching { Files.copy(path, target, StandardCopyOption.REPLACE_EXISTING) }
                 }
             }
         }

@@ -151,9 +151,13 @@ public class Bochka private constructor(
         server.close()
         store.close()
         if (ownsRoot) {
-            runCatching {
-                Files.walk(root).use { walk -> walk.sorted(Comparator.reverseOrder()).forEach(Files::delete) }
-            }
+            // A temporary directory that will not go away is left to the system's temp cleanup:
+            // the store is already closed, and a close that throws over leftovers would fail the
+            // test that called it for something it did not do.
+            val _ =
+                runCatching {
+                    Files.walk(root).use { walk -> walk.sorted(Comparator.reverseOrder()).forEach(Files::delete) }
+                }
         }
     }
 

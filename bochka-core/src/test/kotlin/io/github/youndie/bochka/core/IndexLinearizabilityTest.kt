@@ -127,10 +127,11 @@ class IndexLinearizabilityTest {
             "ktlint:kapkan:swallowed-failure",
             "cleanup after a Lincheck invocation nobody owns: a failure here must not become the run's verdict",
         )
-        runCatching {
-            store.close()
-            home.deleteRecursively()
-        }
+        val _ =
+            runCatching {
+                store.close()
+                home.deleteRecursively()
+            }
     }
 
     private companion object {

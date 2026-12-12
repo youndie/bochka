@@ -159,13 +159,16 @@ public object Measurements {
                 "ktlint:kapkan:swallowed-failure",
                 "reading it is what this guard exists to prevent: it would replace the failure being cleaned up after",
             )
-            runCatching {
-                if (Files.exists(dir)) {
-                    Files.walk(dir).use { walk ->
-                        walk.sorted(Comparator.reverseOrder()).forEach { runCatching { Files.deleteIfExists(it) } }
+            val _ =
+                runCatching {
+                    if (Files.exists(dir)) {
+                        Files.walk(dir).use { walk ->
+                            walk.sorted(Comparator.reverseOrder()).forEach { path ->
+                                val _ = runCatching { Files.deleteIfExists(path) }
+                            }
+                        }
                     }
                 }
-            }
         }
     }
 
@@ -1840,7 +1843,10 @@ private class GcLog {
     }
 
     fun uninstall() {
-        for ((bean, listener) in installed) runCatching { bean.removeNotificationListener(listener) }
+        // A listener that is already gone is the state this wants; nothing to report.
+        for ((bean, listener) in installed) {
+            val _ = runCatching { bean.removeNotificationListener(listener) }
+        }
     }
 
     /**
