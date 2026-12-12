@@ -121,7 +121,7 @@ class HttpChunkedDecoderTest {
                 .feed("$line\r\nhello\r\n0\r\n\r\n".toByteArray(Charsets.ISO_8859_1))
         }
 
-        run(sizeLine(limit - 1))
+        val _ = run(sizeLine(limit - 1))
         assertFailsWith<HttpChunkedDecoder.Malformed> { run(sizeLine(limit)) }
     }
 

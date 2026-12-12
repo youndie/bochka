@@ -673,9 +673,16 @@ public class ObjectStore(
      */
     public fun reset() {
         writing.withLock {
-            for (stored in objects.values) runCatching { Files.deleteIfExists(pathOf(stored.fileId)) }
+            // A file that will not delete is left as an orphan: the journal below is rewritten
+            // without it, so nothing points at it and [sweepOrphans] collects it. A reset that
+            // stopped halfway on one stuck file would leave state, which is worse.
+            for (stored in objects.values) {
+                val _ = runCatching { Files.deleteIfExists(pathOf(stored.fileId)) }
+            }
             for (state in uploads.values) {
-                for (part in state.parts.values) runCatching { Files.deleteIfExists(pathOf(part.fileId)) }
+                for (part in state.parts.values) {
+                    val _ = runCatching { Files.deleteIfExists(pathOf(part.fileId)) }
+                }
             }
             versioningStates.clear()
             objectLocks.clear()
@@ -2412,9 +2419,10 @@ public class ObjectStore(
         "best effort by design: opening a directory as a channel is POSIX-only and this tree is also edited on a Mac",
     )
     private fun syncDirectory() {
-        runCatching {
-            FileChannel.open(root, StandardOpenOption.READ).use { it.force(true) }
-        }
+        val _ =
+            runCatching {
+                FileChannel.open(root, StandardOpenOption.READ).use { it.force(true) }
+            }
     }
 
     /**
@@ -2527,11 +2535,12 @@ public class ObjectStore(
             "ktlint:kapkan:swallowed-failure",
             "a courtesy to whoever is refused, not part of the claim: failing to write it costs a worse message",
         )
-        runCatching {
-            channel.truncate(0)
-            channel.write(java.nio.ByteBuffer.wrap(holderName().toByteArray()))
-            channel.force(true)
-        }
+        val _ =
+            runCatching {
+                channel.truncate(0)
+                channel.write(java.nio.ByteBuffer.wrap(holderName().toByteArray()))
+                channel.force(true)
+            }
         // Closing the channel releases the lock — that is the documented behaviour, and relying on
         // it is what keeps `close` idempotent. Releasing the lock explicitly first looks tidier and
         // is not: `Closeable.close` may be called twice (the app's own test fixture does), and the

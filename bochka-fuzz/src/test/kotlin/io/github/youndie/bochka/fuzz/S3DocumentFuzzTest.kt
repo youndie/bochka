@@ -23,7 +23,7 @@ class S3DocumentFuzzTest {
     fun document(data: ByteArray) {
         for (parse in PARSERS) {
             try {
-                parse(data)
+                val _ = parse(data)
             } catch (refused: XmlReader.MalformedXmlException) {
                 check(refused.message != null) { "a refusal has to say what it refused" }
             } catch (refused: S3Requests.InvalidArgument) {

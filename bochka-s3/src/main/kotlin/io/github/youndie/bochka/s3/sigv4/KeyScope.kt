@@ -50,7 +50,7 @@ public data class KeyScope(
          * on the first colon and treats everything after it as the secret, so a secret may contain
          * one; adding suffixes there would change how an existing secret parses, and a format that
          * falls apart on somebody's secret is worse than not having the feature. Buckets are
-         * separated by `|` because `,` already separates keys.
+         * separated by `|` because a comma already separates keys.
          *
          * A key absent from this setting keeps everything it had. Configuration that only ever
          * narrows cannot lock an operator out of a store by being written wrong.

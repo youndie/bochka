@@ -180,7 +180,7 @@ public class Configuration private constructor(
                 val properties = Properties()
                 Files.newBufferedReader(path).use(properties::load)
                 for (name in properties.stringPropertyNames()) {
-                    KNOWN_PROPERTIES[name] ?: throw Refused(unknown(name, KNOWN_PROPERTIES.keys, "in $path"))
+                    if (name !in KNOWN_PROPERTIES) throw Refused(unknown(name, KNOWN_PROPERTIES.keys, "in $path"))
                     values[name] = properties.getProperty(name)
                 }
             }

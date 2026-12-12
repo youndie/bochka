@@ -116,7 +116,7 @@ public object CanonicalRequest {
      * `name:value\n` per signed header, names lowercase and sorted, values trimmed with runs of
      * whitespace collapsed (`botocore-auth.py:301`).
      *
-     * Repeats are joined with `,` **in arrival order** — not sorted. The vector
+     * Repeats are joined with commas **in arrival order** — not sorted. The vector
      * `get-header-key-duplicate` pins this: three values `value2`, `value2`, `value1` come out as
      * `value2,value2,value1`.
      */
