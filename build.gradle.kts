@@ -78,6 +78,7 @@ val smallJvmArgs = defaultJvmArgs.map { if (it == "-Xmx64M") "-Xmx128M" else it 
  * merge on purpose: a half-overridden profile is a third configuration nobody described, and a
  * number produced under it belongs to neither column of the comparison.
  */
+
 /**
  * Every file the repository-wide checks read, as globs relative to the root.
  *
