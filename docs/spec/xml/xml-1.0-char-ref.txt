@@ -1,0 +1,21 @@
+Extensible Markup Language (XML) 1.0 (Fifth Edition), W3C Recommendation 26 November 2008
+https://www.w3.org/TR/2008/REC-xml-20081126/
+Copyright (c) 2008 W3C (MIT, ERCIM, Keio). Excerpt reproduced under the W3C Document License,
+https://www.w3.org/copyright/document-license/
+
+The productions below are verbatim; nothing else from the document is copied.
+
+2.2 Characters
+
+[2]  Char     ::= #x9 | #xA | #xD | [#x20-#xD7FF] | [#xE000-#xFFFD] | [#x10000-#x10FFFF]
+
+4.1 Character and Entity References
+
+[66] CharRef  ::= '&#' [0-9]+ ';'
+               | '&#x' [0-9a-fA-F]+ ';'
+
+     Well-formedness constraint: Legal Character
+     Characters referred to using character references MUST match the production for Char.
+
+[67] Reference ::= EntityRef | CharRef
+[68] EntityRef ::= '&' Name ';'

@@ -7,8 +7,9 @@ import kotlin.test.assertFailsWith
 /**
  * The reader's own rules, as opposed to any one document's.
  *
- * Two of them are refusals and stay refusals — a `<!DOCTYPE>` and an unknown entity — and one used
- * to be a refusal and is not: an element written `<Filter/>`.
+ * Two of them are refusals and stay refusals — a `<!DOCTYPE>` and an unknown entity — and two used
+ * to be refusals and are not: an element written `<Filter/>`, and a numeric character reference
+ * (`&#34;`), which is how Go writes a quote and therefore how rclone sends a part's ETag (M-313).
  */
 class XmlReaderTest {
     @Test
@@ -82,6 +83,71 @@ class XmlReaderTest {
         }
 
         assertEquals("Enabled", status)
+    }
+
+    /** The text of `<ETag>` written as [body], read the way a part's ETag is read. */
+    private fun textOf(body: String): String {
+        val reader = XmlReader("<P><ETag>$body</ETag></P>")
+        var text: String? = null
+        reader.root("P") { field -> text = reader.textOf(field) }
+        return text!!
+    }
+
+    private fun refused(body: String) =
+        assertFailsWith<XmlReader.MalformedXmlException>("$body must be refused") {
+            XmlReader("<P><ETag>$body</ETag></P>").let { r -> r.root("P") { f -> r.textOf(f) } }
+        }
+
+    @Test
+    fun `a decimal character reference is the character it names`() {
+        // docs/spec/xml/xml-1.0-char-ref.txt, [66] CharRef, first branch: '&#' [0-9]+ ';'.
+        // `&#34;` is how Go's encoding/xml writes a quote (docs/spec/xml/go-encoding-xml-complete.txt).
+        assertEquals("\"abc\"", textOf("&#34;abc&#34;"))
+        assertEquals("'", textOf("&#39;"))
+        // Leading zeros are digits like any other in [0-9]+.
+        assertEquals("\"", textOf("&#0000034;"))
+    }
+
+    @Test
+    fun `a hexadecimal character reference is the character it names, in either case of digit`() {
+        // [66] CharRef, second branch: '&#x' [0-9a-fA-F]+ ';'.
+        assertEquals("\"", textOf("&#x22;"))
+        assertEquals("tab\there\n", textOf("tab&#x9;here&#xA;"))
+        assertEquals("é", textOf("&#xE9;"))
+        assertEquals("é", textOf("&#xe9;"))
+    }
+
+    @Test
+    fun `a reference beyond the basic plane becomes a surrogate pair, not a truncated char`() {
+        // [2] Char includes [#x10000-#x10FFFF]; a Kotlin String holds it as two UTF-16 units.
+        assertEquals("😀", textOf("&#x1F600;"))
+        assertEquals("😀", textOf("&#128512;"))
+        assertEquals("􏿿", textOf("&#x10FFFF;"))
+    }
+
+    @Test
+    fun `a reference to something that is not a Char is refused`() {
+        // Well-formedness constraint "Legal Character": the referenced character MUST match [2] Char.
+        refused("&#0;")
+        refused("&#x0;")
+        refused("&#x1F;") // a control character other than tab, newline and carriage return
+        refused("&#xD800;") // a lone surrogate: not a character, half of an encoding of one
+        refused("&#xDFFF;")
+        refused("&#xFFFE;")
+        refused("&#x110000;") // past the last code point
+        refused("&#99999999999999999999;") // and past what any integer holds
+    }
+
+    @Test
+    fun `a reference that is not written the way the grammar writes it is refused`() {
+        refused("&#34") // no `;` anywhere after it
+        refused("&#;") // [0-9]+ needs one digit
+        refused("&#x;")
+        refused("&#X22;") // the grammar's `x` is lower case only
+        refused("&#x2G;")
+        refused("&#3a;") // a hex digit in a decimal reference
+        refused("&# 34;")
+        refused("&#٣٤;") // Arabic-Indic digits are digits to Character.digit, not to [0-9]
     }
 
     @Test

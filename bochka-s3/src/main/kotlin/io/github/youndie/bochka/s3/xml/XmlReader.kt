@@ -9,8 +9,11 @@ package io.github.youndie.bochka.s3.xml
  * request path is one of the few places where "we ignore what we do not understand" is a
  * vulnerability rather than a courtesy.
  *
- * Only the five predefined entities are recognised, and a numeric character reference is not: S3
- * clients do not emit them, and accepting a syntax nobody sends is surface with no purpose.
+ * The five predefined entities are recognised, and so is a numeric character reference (`&#34;`,
+ * `&#x22;`). The reference used to be refused as "a syntax nobody sends", and the premise was wrong:
+ * Go's `encoding/xml` writes a quote that way, so rclone sends every part's ETag in it and none of
+ * its multipart uploads could be completed (M-313). A character reference is not an entity — it
+ * names one character and resolves nothing — so accepting it opens nothing a DOCTYPE would.
  *
  * The reader is deliberately dumb about structure — it walks elements and hands out text — because
  * both documents are two levels deep. It is not a general parser and must not become one.
@@ -172,16 +175,60 @@ public class XmlReader(
             }
             val semi = raw.indexOf(';', i)
             if (semi < 0) throw MalformedXmlException("unterminated entity at $i")
-            when (val entity = raw.substring(i + 1, semi)) {
-                "amp" -> out.append('&')
-                "lt" -> out.append('<')
-                "gt" -> out.append('>')
-                "quot" -> out.append('"')
-                "apos" -> out.append('\'')
-                else -> throw MalformedXmlException("unknown entity &$entity;")
+            val entity = raw.substring(i + 1, semi)
+            if (entity.startsWith('#')) {
+                out.appendCodePoint(charRef(entity))
+            } else {
+                out.append(predefined(entity))
             }
             i = semi + 1
         }
         return out.toString()
     }
+
+    private fun predefined(entity: String): Char =
+        when (entity) {
+            "amp" -> '&'
+            "lt" -> '<'
+            "gt" -> '>'
+            "quot" -> '"'
+            "apos" -> '\''
+            else -> throw MalformedXmlException("unknown entity &$entity;")
+        }
+
+    /**
+     * The code point a character reference names — `ref` is what stands between `&` and `;`.
+     *
+     * Grammar and constraint from `docs/spec/xml/xml-1.0-char-ref.txt`: `[66] CharRef` is `#` and
+     * decimal digits, or `#x` (lower case only) and hex digits, at least one; the character it names
+     * MUST match `[2] Char`. So `&#0;`, a lone surrogate and anything past U+10FFFF are refused —
+     * a surrogate in particular, because appended to a `String` it is half of a character that
+     * then fails to encode as UTF-8 somewhere far from here.
+     */
+    private fun charRef(ref: String): Int {
+        val hex = ref.startsWith("#x")
+        val digits = ref.substring(if (hex) 2 else 1)
+        val radix = if (hex) 16 else 10
+        // ASCII digits only: `Character.digit` also accepts Arabic-Indic and other script digits,
+        // which the grammar's [0-9] does not.
+        val wellFormed =
+            digits.isNotEmpty() &&
+                digits.all { c -> c in '0'..'9' || (hex && (c in 'a'..'f' || c in 'A'..'F')) }
+        if (!wellFormed) throw MalformedXmlException("malformed character reference &$ref;")
+        // Leading zeros are digits like any other; what is left decides whether it fits at all.
+        val significant = digits.trimStart('0')
+        val codePoint =
+            when {
+                significant.isEmpty() -> 0
+                significant.length > 7 -> -1
+                else -> significant.toInt(radix)
+            }
+        if (!isXmlChar(codePoint)) {
+            throw MalformedXmlException("character reference &$ref; names no character XML allows")
+        }
+        return codePoint
+    }
+
+    private fun isXmlChar(c: Int): Boolean =
+        c == 0x9 || c == 0xA || c == 0xD || c in 0x20..0xD7FF || c in 0xE000..0xFFFD || c in 0x10000..0x10FFFF
 }

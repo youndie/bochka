@@ -1,0 +1,1 @@
+<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>&#34;d41d8cd98f00b204e9800998ecf8427e&#34;</ETag></Part><Part><PartNumber>2</PartNumber><ETag>tab&#x9;here&#xA;nl &#39;q&#39; &lt;&amp;&gt;</ETag></Part></CompleteMultipartUpload>
