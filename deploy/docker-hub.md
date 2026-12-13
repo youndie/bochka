@@ -11,7 +11,7 @@ Source, issues and the rest of the documentation:
 docker run -d --name bochka -u 1000:1000 \
   -v /srv/bochka:/var/lib/bochka -p 127.0.0.1:9000:9000 \
   -e BOCHKA_KEYS='youraccesskey:yoursecretkey' \
-  youndie/bochka:v0.7.0
+  youndie/bochka:v0.7.1
 ```
 
 Then point any S3 client at `http://127.0.0.1:9000`:
@@ -34,7 +34,7 @@ There is an nginx configuration and the reasoning in
 
 ## Tags
 
-`v0.7.0` and every earlier release; `latest` moves with them. **Two architectures**,
+`v0.7.1` and every earlier release; `latest` moves with them. **Two architectures**,
 `linux/amd64` and `linux/arm64` — the same manifest that is published at
 `ghcr.io/youndie/bochka`, copied by digest rather than built a second time.
 
@@ -100,7 +100,7 @@ There is a JVM library that starts this same server in-process, on Maven Central
 
 ```kotlin
 repositories { mavenCentral() }
-dependencies { testImplementation("io.github.youndie.bochka:bochka-embedded:0.7.0") }
+dependencies { testImplementation("io.github.youndie.bochka:bochka-embedded:0.7.1") }
 ```
 
 MIT licensed.
