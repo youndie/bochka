@@ -54,7 +54,12 @@ command -v docker >/dev/null || { echo "docker is not installed" >&2; exit 3; }
 
 echo "building the distribution and the image"
 "$root/gradlew" -p "$root" -q :bochka-app:installDist || { echo "build failed" >&2; exit 3; }
-docker build -q -t "$IMAGE" "$root" >/dev/null || { echo "docker build failed" >&2; exit 3; }
+# Stamped the way publish.yml stamps a release (M-321), so the label check below sees the arguments
+# arrive; the published image itself is read back by ci/image-labels.sh in that workflow.
+revision=$(git -C "$root" rev-parse HEAD 2>/dev/null || echo unknown)
+docker build -q -t "$IMAGE" \
+  --build-arg VERSION=smoke --build-arg REVISION="$revision" --build-arg CREATED=1970-01-01T00:00:00Z \
+  "$root" >/dev/null || { echo "docker build failed" >&2; exit 3; }
 
 # --- the image declares a numeric user ----------------------------------------------------------
 #
@@ -85,6 +90,12 @@ case $(label source) in
   *github.com/*) pass "the image names the repository it was built from" ;;
   *)             fail "the image does not name its source repository" ;;
 esac
+if [ "$(label version)" = smoke ] && [ "$(label revision)" = "$revision" ] &&
+  [ "$(label created)" = 1970-01-01T00:00:00Z ]; then
+  pass "the image takes its version, revision and creation time from the build"
+else
+  fail "the build arguments did not reach the labels (version='$(label version)' revision='$(label revision)' created='$(label created)')"
+fi
 
 mkdir -p "$work/data"
 # Deliberately owned by whoever runs this script, and deliberately not chowned to the container's

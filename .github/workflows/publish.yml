@@ -45,16 +45,30 @@ jobs:
       # nothing, so emulation runs one `useradd` and a copy.
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
+      - name: The commit time, which is what the image calls its creation
+        id: created
+        run: echo "at=$(git log -1 --format=%cI)" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v7
         with:
           context: .
           push: true
           platforms: linux/amd64,linux/arm64
+          # The Dockerfile stamps what it is given, and until M-321 it was given nothing: every
+          # released image said `version=dev`, had no revision, and kept the base image's `created`.
+          build-args: |
+            VERSION=${{ github.ref_name }}
+            REVISION=${{ github.sha }}
+            CREATED=${{ steps.created.outputs.at }}
           # The version and `latest`, not `latest` alone: a tag that moves is not a thing anybody
           # can pin, and a deployment that cannot pin cannot roll back.
           tags: |
             ghcr.io/youndie/bochka:${{ github.ref_name }}
             ghcr.io/youndie/bochka:latest
+      # Read back from the registry, every platform: the smoke check sees the labels of an image it
+      # built itself, which proves the Dockerfile and says nothing about what this job passed it.
+      # Failing here stops `dockerhub` and `consume`, so a mislabelled image is not copied onward.
+      - name: The published image names this tag and this commit
+        run: ./ci/image-labels.sh "ghcr.io/youndie/bochka:${GITHUB_REF_NAME}" "$GITHUB_REF_NAME" "$GITHUB_SHA"
 
   # DOCKER HUB, AFTER GHCR AND SEPARATELY FROM IT.
   #
