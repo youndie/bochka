@@ -25,8 +25,14 @@ readonly ENDPOINT="http://127.0.0.1:${PORT}"
 # arrives as its own pull request, and a red `consumers` on it names the client that moved.
 # renovate: datasource=pypi depName=duckdb
 readonly DUCKDB_VERSION=2.0.1
+# Where the deployment's nginx listens for the TLS section: not 443, which a fresh runner has
+# already had taken (M-320, ci/lib/shipped-nginx.sh). The plain port is moved with it.
+readonly TLS_PORT=${BOCHKA_CONSUMERS_TLS_PORT:-18443}
+readonly PLAIN_PORT=${BOCHKA_CONSUMERS_PLAIN_PORT:-18080}
 
 root=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=ci/lib/shipped-nginx.sh
+. "$root/ci/lib/shipped-nginx.sh"
 work=$(mktemp -d)
 log="$work/bochka.log"
 passed=0; failed=0; skipped=0
@@ -618,7 +624,8 @@ fi
 #
 # Its own server on its own port, because that configuration names its upstream (`127.0.0.1:9000`)
 # and rewriting the file to point elsewhere would be testing a file nobody deploys. The section is
-# therefore self-contained: its own store, its own log, its own conflicts counted in it.
+# therefore self-contained: its own store, its own log, its own conflicts counted in it. Only the
+# ports nginx listens on are moved, and the helper refuses a copy that differs in anything else.
 if have_image nginx:alpine && have_image alpine/openssl:latest && have_image python:3.12-slim; then
   tls_home="$work/tls-data"
   tls_log="$work/tls-bochka.log"
@@ -637,23 +644,26 @@ if have_image nginx:alpine && have_image alpine/openssl:latest && have_image pyt
     -subj "/CN=127.0.0.1" -addext "subjectAltName=IP:127.0.0.1" \
     -keyout /tls/key.pem -out /tls/cert.pem >/dev/null 2>&1
   docker rm -f bochka-consumers-tls >/dev/null 2>&1
-  docker run -d --name bochka-consumers-tls --network host \
-    -v "$root/deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" \
-    -v "$work/tls:/etc/nginx/tls:ro" nginx:alpine >/dev/null 2>&1
+  shipped_nginx_conf "$work/nginx.conf" "$TLS_PORT" "$PLAIN_PORT" &&
+    docker run -d --name bochka-consumers-tls --network host \
+      -v "$work/nginx.conf:/etc/nginx/nginx.conf:ro" \
+      -v "$work/tls:/etc/nginx/tls:ro" nginx:alpine >/dev/null 2>&1
   for _ in $(seq 1 25); do
-    (exec 3<>/dev/tcp/127.0.0.1/443) 2>/dev/null && break
+    (exec 3<>/dev/tcp/127.0.0.1/"$TLS_PORT") 2>/dev/null && break
     sleep 0.2
   done
 
   if ! (exec 3<>/dev/tcp/127.0.0.1/9000) 2>/dev/null; then
     fail "delta-rs over TLS: the second store did not come up"
     tail -5 "$tls_log" | sed 's/^/          /'
-  elif ! (exec 3<>/dev/tcp/127.0.0.1/443) 2>/dev/null; then
-    fail "delta-rs over TLS: nginx from deploy/ did not come up"
+  elif ! (exec 3<>/dev/tcp/127.0.0.1/"$TLS_PORT") 2>/dev/null; then
+    fail "delta-rs over TLS: nginx from deploy/ did not come up on $TLS_PORT"
     docker logs bochka-consumers-tls 2>&1 | tail -5 | sed 's/^/          /'
+    who_holds "$TLS_PORT" 2>&1 | sed 's/^/          /'
   else
     cat > "$work/deltatls.py" <<'DELTATLS'
 import concurrent.futures as cf
+import os
 
 import boto3
 import pyarrow as pa
@@ -662,7 +672,7 @@ from deltalake import CommitProperties, DeltaTable, write_deltalake
 
 urllib3.disable_warnings()
 
-ENDPOINT = "https://127.0.0.1:443"
+ENDPOINT = os.environ["ENDPOINT"]
 BUCKET = "consumers"
 URI = f"s3://{BUCKET}/race-tls"
 WRITERS, EACH = 6, 3
@@ -712,7 +722,7 @@ assert rows == expected, f"the table holds {rows} rows and every commit that ret
 assert len(writers) == WRITERS, f"only {sorted(writers)} survived: a commit was lost rather than retried"
 print(f"ok rows={rows} writers={len(writers)}")
 DELTATLS
-    docker run --rm --network host -v "$work:/w" python:3.12-slim \
+    docker run --rm --network host -v "$work:/w" -e ENDPOINT="https://127.0.0.1:$TLS_PORT" python:3.12-slim \
       sh -c "pip install -q deltalake pyarrow boto3 && python /w/deltatls.py" >"$work/deltatls.out" 2>&1
     if grep -q '^ok ' "$work/deltatls.out"; then
       # From the store's own log rather than from nginx: what has to be true is that the refusal
@@ -756,7 +766,7 @@ urllib3.disable_warnings()
 
 s3 = boto3.client(
     "s3",
-    endpoint_url="https://127.0.0.1:443",
+    endpoint_url=os.environ["ENDPOINT"],
     aws_access_key_id="bochkaadmin",
     aws_secret_access_key="bochkasecret",
     region_name="us-east-1",
@@ -789,7 +799,7 @@ expects = sum(1 for e in sent_expect if e == b"100-continue" or e == "100-contin
 assert expects > 0, "boto3 sent no `Expect: 100-continue` at all; this run did not exercise the header"
 print(f"ok uploads=4 expect={expects}")
 EXPECTTLS
-    docker run --rm --network host -v "$work:/w" python:3.12-slim \
+    docker run --rm --network host -v "$work:/w" -e ENDPOINT="https://127.0.0.1:$TLS_PORT" python:3.12-slim \
       sh -c "pip install -q boto3 && python /w/expecttls.py" >"$work/expecttls.out" 2>&1
     if grep -q '^ok ' "$work/expecttls.out"; then
       pass "boto3 over TLS: two single-part and two multipart uploads in a row through the deployment's nginx, $(grep -o 'expect=[0-9]*' "$work/expecttls.out") requests carrying Expect"
