@@ -88,10 +88,24 @@ public class SignatureVerifier(
 
     public fun verify(request: CanonicalRequest.Request): Result {
         val query = QueryParams(request.query)
-        return if (query["X-Amz-Algorithm"] != null) {
-            verifyPresigned(request, query)
-        } else {
-            verifyHeader(request)
+        return when {
+            query["X-Amz-Algorithm"] != null -> {
+                verifyPresigned(request, query)
+            }
+
+            // A URL presigned with version 2 (`docs/spec/reference/botocore-auth.py:1057`) carries
+            // neither `X-Amz-Algorithm` nor `Authorization`, and so it used to fall through to
+            // [Result.Anonymous]: credentials of a kind this server does not read were taken for no
+            // credentials, and with anonymous access on, a public object was served to a client
+            // that thought it had signed (M-314). boto3 presigns this way by default for a custom
+            // endpoint. Either parameter alone is enough to know what the client meant.
+            query["AWSAccessKeyId"] != null || query["Signature"] != null -> {
+                Result.Failure(S3Error.UNSUPPORTED_SIGNATURE_VERSION, "signature version 2 in the query")
+            }
+
+            else -> {
+                verifyHeader(request)
+            }
         }
     }
 

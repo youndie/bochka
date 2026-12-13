@@ -102,6 +102,33 @@ class AnonymousAccessTest {
     }
 
     @Test
+    fun `a version 2 signature is never anonymous, with the switch on or off`() {
+        // M-314. The query is the shape boto3 presigns at its defaults
+        // (docs/spec/s3-signing-vectors/presign-v2/url): `AWSAccessKeyId`, `Signature`, `Expires`.
+        // It carries no `X-Amz-Algorithm` and no `Authorization`, so it used to be read as a request
+        // with no credentials — 403 "no credentials on the request" with the switch off, and with it
+        // on, a public object **served** to a client that believed it was signing.
+        //
+        // S3 answers version 2 where it does not support it with 400 InvalidRequest, "The
+        // authorization mechanism you have provided is not supported. Please use AWS4-HMAC-SHA256."
+        // (https://docs.aws.amazon.com/AmazonS3/latest/API/specify-signature-version.html names the
+        // regions; the text is the one clients report from them).
+        val v2 = "AWSAccessKeyId=${S3Fixture.ACCESS_KEY}&Signature=kf7xFQHrxm%2BgO8SBVMUc7EJoyHk%3D&Expires=4102444800"
+        for (switch in listOf(true, false)) {
+            S3Fixture(anonymous = switch).use { s3 ->
+                val bucket = publicBucketWithObject(s3, acl = "public-read", objectAcl = "public-read")
+
+                val answer = s3.unsigned("GET", "/$bucket/a.txt", query = v2)
+
+                assertEquals(400, answer.status, "anonymous=$switch: ${answer.text}")
+                assertTrue("<Code>InvalidRequest</Code>" in answer.text, answer.text)
+                assertTrue("Please use AWS4-HMAC-SHA256" in answer.text, answer.text)
+                assertTrue("содержимое" !in answer.text, "the object must not be in the body of a refusal")
+            }
+        }
+    }
+
+    @Test
     fun `a wrong signature is never anonymous`() {
         // The single most important assertion here. What may become anonymous is the **absence** of
         // credentials; credentials that failed are somebody's key or somebody's clock, and letting

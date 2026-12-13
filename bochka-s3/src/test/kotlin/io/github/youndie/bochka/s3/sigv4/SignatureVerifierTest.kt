@@ -286,6 +286,33 @@ class SignatureVerifierTest {
     }
 
     @Test
+    fun `a url signed with version 2 is refused by name rather than read as anonymous`() {
+        // docs/spec/s3-signing-vectors/presign-v2/url: what boto3 1.44.23 presigns at its defaults
+        // for a custom endpoint — `AWSAccessKeyId`, `Signature`, `Expires`
+        // (docs/spec/reference/botocore-auth.py:1057). No `X-Amz-Algorithm` and no `Authorization`,
+        // so the verifier used to call it Anonymous: credentials of a kind it does not read were
+        // treated as no credentials, which is exactly what `Anonymous` must never mean (M-314).
+        val url = Files.readString(specDir.resolve("s3-signing-vectors/presign-v2/url")).trim()
+        val target = "/" + url.substringAfter("://").substringAfter('/')
+        val request =
+            CanonicalRequest.Request(
+                method = "GET",
+                path = target.substringBefore('?'),
+                query = target.substringAfter('?'),
+                headers = listOf("Host" to "127.0.0.1:9000"),
+            )
+
+        val failure = assertIs<SignatureVerifier.Result.Failure>(verifierAt().verify(request))
+        assertEquals(S3Error.UNSUPPORTED_SIGNATURE_VERSION, failure.error)
+
+        // Either half on its own is still version 2: a URL cut short is not an anonymous one.
+        for (only in listOf("AWSAccessKeyId=AKIDEXAMPLE", "Signature=abc%3D")) {
+            val partial = assertIs<SignatureVerifier.Result.Failure>(verifierAt().verify(request.copy(query = only)))
+            assertEquals(S3Error.UNSUPPORTED_SIGNATURE_VERSION, partial.error, only)
+        }
+    }
+
+    @Test
     fun `a presigned url with a changed signature is refused`() {
         val request = presignedRequest("get-default-expiry")
         val tampered =
