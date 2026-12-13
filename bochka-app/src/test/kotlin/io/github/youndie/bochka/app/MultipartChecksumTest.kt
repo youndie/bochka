@@ -1,5 +1,7 @@
 package io.github.youndie.bochka.app
 
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.Base64
 import java.util.zip.CRC32
 import kotlin.test.AfterTest
@@ -113,6 +115,50 @@ class MultipartChecksumTest {
 
         assertEquals("COMPOSITE", field(done.text, "ChecksumType"))
         assertContains(field(done.text, "ChecksumCRC32")!!, "-2")
+    }
+
+    /** `docs/spec/checksums/vectors.txt`, written by an independent implementation (`generate.py`). */
+    private fun vector(
+        content: String,
+        header: String,
+    ): String =
+        Files
+            .readAllLines(
+                Path
+                    .of(System.getProperty("bochka.specDir") ?: error("bochka.specDir is not set"))
+                    .resolve("checksums/vectors.txt"),
+            ).map { it.split('\t') }
+            .single { it.size == 3 && it[0] == content && it[1] == header }[2]
+
+    @Test
+    fun `a CRC64NVME upload that names no type is FULL_OBJECT, because S3 gives that algorithm no other`() {
+        // `s3-service-2.json:2527`: "The CRC64NVME checksum is always a full object checksum." The
+        // upload below names the algorithm and not the type, which is what `aws s3 sync` (CRT) does,
+        // and it used to be given S3's general default, `COMPOSITE` — a type S3 never pairs with this
+        // algorithm, and a value with `-2` after it that no client can reproduce from the bytes (M-316).
+        val started = begin(listOf("x-amz-checksum-algorithm" to "CRC64NVME"))
+        assertEquals("FULL_OBJECT", started.header("x-amz-checksum-type"), "the type is decided when the upload starts")
+        val uploadId = idOf(started)
+
+        val header = "x-amz-checksum-crc64nvme"
+        val first = ByteArray(fiveMiB) { 'A'.code.toByte() }
+        val tail = ByteArray(1024) { 'B'.code.toByte() }
+        val a = uploadPart(uploadId, 1, first, header to vector("five-mib-A", header))
+        val b = uploadPart(uploadId, 2, tail, header to vector("tail-1kib-B", header))
+        assertEquals(200, a.status, a.text)
+        assertEquals(200, b.status, b.text)
+
+        val done = complete(uploadId, listOf(1 to a.header("ETag")!!, 2 to b.header("ETag")!!))
+
+        // The checksum of the object's bytes end to end, with no part count after it.
+        val whole = vector("five-mib-A-then-tail-1kib-B", header)
+        assertEquals(200, done.status, done.text)
+        assertEquals("FULL_OBJECT", field(done.text, "ChecksumType"))
+        assertEquals(whole, field(done.text, "ChecksumCRC64NVME"))
+
+        val asked = s3.send("HEAD", "/photos/big.bin", headers = listOf("x-amz-checksum-mode" to "ENABLED"))
+        assertEquals(whole, asked.header(header))
+        assertEquals("FULL_OBJECT", asked.header("x-amz-checksum-type"))
     }
 
     @Test
@@ -291,12 +337,13 @@ class MultipartChecksumTest {
         uploadId: String,
         number: Int,
         content: ByteArray,
+        checksum: Pair<String, String> = "x-amz-checksum-crc32" to crc32(content),
     ): S3Fixture.Answer =
         s3.send(
             "PUT",
             "/photos/big.bin",
             query = "partNumber=$number&uploadId=$uploadId",
-            headers = listOf("x-amz-checksum-crc32" to crc32(content)),
+            headers = listOf(checksum),
             body = content,
         )
 
