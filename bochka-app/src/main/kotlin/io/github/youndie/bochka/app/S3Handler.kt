@@ -624,7 +624,16 @@ public class S3Handler(
             head.header("x-amz-checksum-algorithm")?.trim()?.lowercase()?.takeIf { name ->
                 PayloadChecksums.Algorithm.entries.any { it.id == name }
             }
-        val checksumType = head.header("x-amz-checksum-type")?.trim()?.uppercase()
+        // An upload that names an algorithm and no type gets S3's default for that algorithm, decided
+        // here and kept with the upload, so that the completion minutes later gives the same answer.
+        // For most it is `COMPOSITE`; CRC64NVME has no composite form at all —
+        // `s3-service-2.json:2527`, "The CRC64NVME checksum is always a full object checksum" — and
+        // giving it the general default put a `-N` value nobody can reproduce, under a type S3 never
+        // sends with it, on every multipart object `aws s3 sync` wrote (M-316). The parts' CRCs
+        // combine into the object's ([CrcCombine]), so the full-object value costs no second read.
+        val checksumType =
+            head.header("x-amz-checksum-type")?.trim()?.uppercase()
+                ?: "FULL_OBJECT".takeIf { algorithm == PayloadChecksums.Algorithm.CRC64NVME.id }
         // `x-amz-object-lock-*` on the request that **starts** the upload, held until the
         // completion has something to put them on. Dropped until M-175, which made a locked
         // multipart upload finish as an object anybody could delete — and the client was told the
@@ -674,8 +683,9 @@ public class S3Handler(
      * Which of the two checksum types this upload is, stated rather than guessed.
      *
      * `COMPOSITE` is S3's default when a client names an algorithm and not a type, so an upload
-     * that said nothing gets the answer it would get from S3 — and the value is decided here, at
-     * the start, because the completion has to give the same answer and it happens much later.
+     * that said nothing gets the answer it would get from S3 — and the value is decided at the
+     * start, because the completion has to give the same answer and it happens much later. The one
+     * algorithm whose default is `FULL_OBJECT`, CRC64NVME, has it stored by [createUpload] (M-316).
      */
     private fun typeOf(upload: ObjectStore.Upload): String =
         upload.checksumType?.takeIf { it == "FULL_OBJECT" } ?: "COMPOSITE"

@@ -62,6 +62,13 @@ CASES = [
     # The catalogue's check input, so the polynomial and its direction are pinned by a published
     # value rather than by agreement between two implementations that could be wrong together.
     ("check-123456789", b"123456789"),
+    # A multipart object of two parts, for the full-object checksum of CRC64NVME (M-316): S3 never
+    # gives that algorithm a `COMPOSITE` value, so the object's checksum has to be the CRC of these
+    # bytes end to end, and only an implementation that reads the bytes can say what that is. The
+    # first part is at the 5 MiB floor every part but the last must reach.
+    ("five-mib-A", b"A" * (5 * 1024 * 1024)),
+    ("tail-1kib-B", b"B" * 1024),
+    ("five-mib-A-then-tail-1kib-B", b"A" * (5 * 1024 * 1024) + b"B" * 1024),
 ]
 
 if __name__ == "__main__":
