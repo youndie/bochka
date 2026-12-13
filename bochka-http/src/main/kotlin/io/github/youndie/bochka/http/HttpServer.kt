@@ -11,6 +11,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.Closeable
 import java.net.InetSocketAddress
 import java.nio.ByteBuffer
@@ -77,6 +78,14 @@ public class HttpServer(
      */
     private val shutdownGrace: Duration = DEFAULT_SHUTDOWN_GRACE,
 ) : Closeable {
+    /**
+     * How long a refused body is read and dropped before the connection is reset ([closeInStages]).
+     *
+     * A field rather than a constructor parameter: the constructor is published surface, and a
+     * parameter with a default is an ABI change there. Tests shorten it; nothing else needs to.
+     */
+    internal var lingerTime: Duration = LINGER_TIME
+
     private val live =
         java.util.concurrent.atomic
             .AtomicInteger()
@@ -227,6 +236,7 @@ public class HttpServer(
                 // connection can no longer be reused: what the client is about to send, or has
                 // already sent, belongs to a request that is over.
                 respond(connection, request, screened.copy(close = true))
+                closeInStages(connection, buffer)
                 return
             }
 
@@ -257,6 +267,9 @@ public class HttpServer(
             if (!body.isDrained) {
                 respond(connection, request, response.copy(close = true))
                 inFlight.decrementAndGet()
+                // Not after a 408: that client has stopped sending, and waiting on it is what the
+                // timeout just finished doing.
+                if (response.status != 408) closeInStages(connection, buffer)
                 return
             }
 
@@ -264,6 +277,39 @@ public class HttpServer(
             respond(connection, request, response)
             inFlight.decrementAndGet()
             if (response.close || !request.keepAlive) return
+        }
+    }
+
+    /**
+     * Closes a connection whose request body was left unread, in the stages RFC 9112 §9.6 asks for
+     * (`docs/spec/http/rfc9112-9.6-tear-down.txt`): output first, then whatever the client is still
+     * sending read and dropped, then the socket.
+     *
+     * Closing at once is worse than it looks, in one of two ways (M-322). With the body still
+     * arriving, the kernel answers it with a reset, and a reset may erase the response from the
+     * client's input before the client reads it. With the selector idle, the close does not even
+     * happen (see [SelectorConnection.close]), and a client that reads only after it has sent —
+     * http.client, botocore, s3cmd — blocks on a full window holding a refusal it never sees.
+     *
+     * Reading the body after refusing it does not undo §1.2: the decision has been made and sent,
+     * and the client that waited for `100 Continue` has sent nothing to read. What it costs is
+     * bounded by [lingerTime] rather than by the body, so a client announcing five gibibytes gets
+     * that long and then a reset, not the upload.
+     */
+    private suspend fun closeInStages(
+        connection: Connection,
+        buffer: ByteBuffer,
+    ) {
+        connection.shutdownOutput()
+        try {
+            withTimeoutOrNull(lingerTime.toMillis()) {
+                while (true) {
+                    buffer.clear()
+                    if (connection.readSome(buffer) < 0) break
+                }
+            }
+        } catch (_: java.io.IOException) {
+            // Reset by the client, which has read the answer or given up on it; either is the end.
         }
     }
 
@@ -524,6 +570,15 @@ public class HttpServer(
          * finishing, and the difference between stopping and being killed is what this is for.
          */
         public val DEFAULT_SHUTDOWN_GRACE: Duration = Duration.ofSeconds(5)
+
+        /**
+         * Thirty seconds to drain a refused body, nginx's `lingering_time` for the same job.
+         *
+         * Long enough that a client sending tens of megabytes over an ordinary link finishes and
+         * reads its answer; short enough that one announcing a terabyte holds a slot for half a
+         * minute rather than for the upload.
+         */
+        private val LINGER_TIME: Duration = Duration.ofSeconds(30)
 
         /** How often the stop looks to see whether the last request has finished. */
         private const val POLL_MILLIS = 5L

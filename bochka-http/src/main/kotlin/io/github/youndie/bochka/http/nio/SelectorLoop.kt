@@ -90,6 +90,11 @@ public class SelectorLoop : Closeable {
         }
     }
 
+    /** Makes the loop run a selection, which is when the JDK finishes closing a cancelled channel. */
+    internal fun wakeup() {
+        selector.wakeup()
+    }
+
     private fun post(action: () -> Unit) {
         pending.add(action)
         selector.wakeup()
