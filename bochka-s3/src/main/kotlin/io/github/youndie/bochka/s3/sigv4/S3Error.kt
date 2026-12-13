@@ -213,6 +213,19 @@ public enum class S3Error(
         400,
     ),
 
+    /**
+     * A URL signed with Signature Version 2 — `AWSAccessKeyId`/`Signature`/`Expires` in the query.
+     * Not implemented, and refused **by name** (M-314): the
+     * code and text are the ones S3 gives in the regions where version 2 is not supported
+     * (https://docs.aws.amazon.com/AmazonS3/latest/API/specify-signature-version.html), so the client
+     * reads "wrong signature version" rather than "no credentials" or "wrong key".
+     */
+    UNSUPPORTED_SIGNATURE_VERSION(
+        "InvalidRequest",
+        "The authorization mechanism you have provided is not supported. Please use AWS4-HMAC-SHA256.",
+        400,
+    ),
+
     /** `:889`. */
     METADATA_TOO_LARGE(
         "MetadataTooLarge",

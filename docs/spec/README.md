@@ -61,10 +61,18 @@ service     service
 |---|---|
 | 13 кейсов подписи заголовками | `header/<case>/` — `input`, `creq`, `sts`, `authz`, `sha256` |
 | 7 presign-ссылок | `presign/<case>/` — `input`, `url` |
+| presign-ссылка, подписанная **v2**, — вход отказа, а не вектор (M-314) | `presign-v2/url` |
 | Кодирование ключей питоновским `quote` | `key-encoding` |
 | Версия botocore, которой сгенерировано | `generated-with.txt` (сейчас `botocore 1.43.72`) |
 
 Генератор — `s3-signing-vectors/generate.py`, лежит рядом.
+
+`presign-v2/url` генератором **не** снят: это то, что boto3 и botocore 1.44.23 возвращают из
+`generate_presigned_url` **с умолчаниями** для собственного endpoint-а (`AKIDEXAMPLE`, регион
+`us-east-1`, `signature_version` не задан). botocore выбирает `HmacV1QueryAuth`
+(`reference/botocore-auth.py:1035`) — `AWSAccessKeyId`, `Signature`, `Expires` в запросе вместо
+`X-Amz-*`. Версию 2 сервер не реализует, поэтому это вход отказа: до M-314 такая ссылка проходила
+как анонимный запрос — на ней нет ни `X-Amz-Algorithm`, ни заголовка `Authorization`.
 
 **Это не официальные векторы**, и надёжны они ровно настолько, насколько надёжна эталонная
 реализация. Ценность в другом: botocore — независимая реализация, а не пересказ поведения bochka.
