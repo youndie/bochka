@@ -61,9 +61,17 @@ ENTRYPOINT ["/opt/bochka/bin/bochka-app"]
 # Last in the file on purpose: an argument changes on every release, and everything below the layer
 # that reads it has to be rebuilt. Here that is the metadata alone — the user and the application
 # are already cached by the time the version is known.
+# REVISION and CREATED for the same reason, and since M-321 publish.yml passes all three: before
+# it, every released image said `version=dev`, had no revision, and kept the base image's
+# `created`. CREATED is the commit time rather than the build time, which a reproducible build
+# cannot know; `unknown` is the honest default of a build that stamps nothing.
 ARG VERSION=dev
+ARG REVISION=unknown
+ARG CREATED=unknown
 LABEL org.opencontainers.image.title="bochka" \
       org.opencontainers.image.description="An S3-compatible object store in Kotlin/JVM: one process, one node, one disk" \
       org.opencontainers.image.source="https://github.com/youndie/bochka" \
       org.opencontainers.image.licenses="MIT" \
-      org.opencontainers.image.version="${VERSION}"
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${REVISION}" \
+      org.opencontainers.image.created="${CREATED}"
