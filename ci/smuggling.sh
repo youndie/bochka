@@ -16,9 +16,13 @@
 set -uo pipefail
 
 readonly PORT=${BOCHKA_PORT:-9000}
-readonly TLS_PORT=${BOCHKA_TLS_PORT:-443}
+# Not 443: a fresh runner has had it taken (M-320, ci/lib/shipped-nginx.sh). The plain port moves too.
+readonly TLS_PORT=${BOCHKA_TLS_PORT:-18443}
+readonly PLAIN_PORT=${BOCHKA_PLAIN_PORT:-18080}
 
 root=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=ci/lib/shipped-nginx.sh
+. "$root/ci/lib/shipped-nginx.sh"
 work=$(mktemp -d)
 log="$work/bochka.log"
 ran=no
@@ -66,10 +70,11 @@ docker run --rm -v "$work/tls:/tls" alpine/openssl:latest \
   { echo "the certificate could not be generated" >&2; exit 3; }
 
 docker rm -f bochka-smuggling >/dev/null 2>&1
-# The deployment's own configuration, mounted rather than rewritten. A config written for this test
-# would test a pair of parsers nobody runs, which is the failure this harness exists to avoid.
+# The deployment's own configuration, with only its listen ports moved. A config written for this
+# test would test a pair of parsers nobody runs, which is the failure this harness exists to avoid.
+shipped_nginx_conf "$work/nginx.conf" "$TLS_PORT" "$PLAIN_PORT" || exit 3
 docker run -d --name bochka-smuggling --network host \
-  -v "$root/deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" \
+  -v "$work/nginx.conf:/etc/nginx/nginx.conf:ro" \
   -v "$work/tls:/etc/nginx/tls:ro" nginx:alpine >/dev/null 2>&1 ||
   { echo "nginx would not start" >&2; exit 3; }
 
@@ -80,6 +85,7 @@ done
 if ! (exec 3<>/dev/tcp/127.0.0.1/$TLS_PORT) 2>/dev/null; then
   echo "nginx did not come up; its log follows" >&2
   docker logs bochka-smuggling 2>&1 | tail -20 >&2
+  who_holds "$TLS_PORT" >&2
   exit 3
 fi
 
