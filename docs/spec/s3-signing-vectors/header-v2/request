@@ -1,0 +1,3 @@
+GET http://127.0.0.1:9000/photos/a.txt
+Authorization: AWS AKIDEXAMPLE:GorFOJhqsWQea4O7GLUxYJKaYxM=
+Date: Sun, 13 Dec 2026 13:57:34 GMT

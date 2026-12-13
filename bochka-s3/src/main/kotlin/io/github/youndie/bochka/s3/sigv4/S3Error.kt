@@ -214,8 +214,9 @@ public enum class S3Error(
     ),
 
     /**
-     * A URL signed with Signature Version 2 — `AWSAccessKeyId`/`Signature`/`Expires` in the query.
-     * Not implemented, and refused **by name** (M-314): the
+     * A request signed with Signature Version 2 — `AWSAccessKeyId`/`Signature`/`Expires` in the
+     * query (M-314) or `Authorization: AWS <key>:<signature>` (M-318). Not implemented, and refused
+     * **by name**: the
      * code and text are the ones S3 gives in the regions where version 2 is not supported
      * (https://docs.aws.amazon.com/AmazonS3/latest/API/specify-signature-version.html), so the client
      * reads "wrong signature version" rather than "no credentials" or "wrong key".

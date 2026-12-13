@@ -5519,13 +5519,23 @@ delta-rs сквозь `deploy/nginx/nginx.conf`, но delta-rs не шлёт `Ex
       а следующий прогон записал «0 байт» при `503` от контроллера, не знавшего адресов `Service`.
       Второе поймала только проверка «ответ — `403`»; теперь скрипт ждёт и вебхук, и маршрут.
       Найдено: тот же вопрос к строке Traefik из M-213 — M-319.
-- [ ] **M-318** Подпись второй версии **в заголовке** (`Authorization: AWS <key>:<sig>`) отвечает
+- [x] **M-318** Подпись второй версии **в заголовке** (`Authorization: AWS <key>:<sig>`) отвечает
       `400 AuthorizationHeaderMalformed` («not AWS4-HMAC-SHA256»), а S3 там, где второй версии нет,
       отвечает на неё тем же `400 InvalidRequest`, что и на v2-ссылку (M-314). Анонимной она не
       становится и не становилась — разбор заголовка отказывает раньше, — поэтому это расхождение
       кода, а не дыра. Найдено при M-314 и не сделано там, чтобы не расширять задачу: заголовок
       начинается с `AWS ` — отказ по имени в `SignatureVerifier.verifyHeader`, тест рядом с
       `a url signed with version 2 is refused by name rather than read as anonymous`.
+
+      **Отказ по имени и в заголовке.** Заголовок со схемой `AWS ` получает тот же
+      `400 InvalidRequest` («Please use AWS4-HMAC-SHA256»), что и v2-ссылка, — до разбора как
+      четвёртой версии. Вход теста — то, что boto3 1.44.23 шлёт с `signature_version="s3"`
+      (`docs/spec/s3-signing-vectors/header-v2/request`, снят хуком `before-send`). Красный был по
+      делу: `AUTHORIZATION_HEADER_MALFORMED` вместо `UNSUPPORTED_SIGNATURE_VERSION`. Узнаётся только
+      схема `AWS `, а не «всё, что не v4»: заголовок `Bearer …` в том же тесте остаётся
+      `AuthorizationHeaderMalformed`, и мутация «отказывать как v2 всему, что не AWS4-HMAC-SHA256»
+      им убита.
+
 - [ ] **M-319** Записать протокол у строки Traefik из M-213. «`403` после 0 байт сквозь Traefik»
       в `docs/measurements.md` и в `deploy/README.md` снят на стенде k0s, и каким протоколом шёл
       curl, не записано, а обвязки в `ci/` для него нет. Traefik говорит HTTP/2 по TLS, и curl без
