@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# M-144: what happens to `Expect: 100-continue` when ingress-nginx is in front.
+# M-144: what happens to `Expect: 100-continue` when ingress-nginx is in front -- or Traefik, with
+# BOCHKA_INGRESS_CONTROLLER=traefik (M-319), which is the same measurement M-213 took by hand.
 #
 # bochka refuses a bad signature from the head alone, before a byte of body is read (research
 # §1.2.2) -- that is what makes a 403 cost nothing instead of costing five gigabytes. Whether that
@@ -11,6 +12,7 @@
 # managed to upload before it was refused.
 #
 #   ./ci/ingress-expect.sh          # builds the image if nothing has it, makes a cluster, tears it down
+#   BOCHKA_INGRESS_CONTROLLER=traefik ./ci/ingress-expect.sh
 #
 # Not part of check.yml and not part of ci/helm-chart.sh: it installs an ingress controller and
 # takes minutes. It is a measurement, and what it measured is written down in docs/measurements.md
@@ -24,6 +26,16 @@ readonly RELEASE=bochka
 readonly MIB=${BOCHKA_INGRESS_MIB:-64}
 # The port the cluster's ingress is published on. 8443 unless that is taken on the stand.
 readonly PORT=${BOCHKA_INGRESS_PORT:-8443}
+# Which controller stands in front: ingress-nginx, or Traefik at the version M-213 measured.
+readonly CONTROLLER=${BOCHKA_INGRESS_CONTROLLER:-nginx}
+readonly TRAEFIK_TAG=${BOCHKA_TRAEFIK_TAG:-v3.6.0}
+# The last chart line that still accepts a v3.6 image: 40.x refuses anything below v3.7.0.
+readonly TRAEFIK_CHART=${BOCHKA_TRAEFIK_CHART:-39.0.9}
+case "$CONTROLLER" in
+  nginx) readonly NAME=ingress-nginx ;;
+  traefik) readonly NAME="Traefik $TRAEFIK_TAG" ;;
+  *) echo "BOCHKA_INGRESS_CONTROLLER is nginx or traefik, not $CONTROLLER" >&2; exit 3 ;;
+esac
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 chart="$root/deploy/helm/bochka"
@@ -70,7 +82,7 @@ nodes:
         protocol: TCP
 YAML
 
-echo "bringing up a cluster with ingress-nginx"
+echo "bringing up a cluster with $NAME"
 kind create cluster --name "$CLUSTER" --config "$work/kind.yaml" --wait 120s >"$work/kind.out" 2>&1 || {
   echo "could not create the cluster" >&2; tail -5 "$work/kind.out" >&2; exit 3
 }
@@ -82,24 +94,39 @@ docker image save --platform linux/amd64 "$IMAGE" -o "$work/image.tar" >>"$work/
   echo "could not load $IMAGE into the cluster" >&2; tail -5 "$work/kind.out" >&2; exit 3
 }
 
-kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/deploy/static/provider/kind/deploy.yaml \
-  >"$work/ingress.out" 2>&1 || { echo "ingress-nginx did not apply" >&2; tail -5 "$work/ingress.out" >&2; exit 3; }
-kubectl wait --namespace ingress-nginx --for=condition=ready pod \
-  --selector=app.kubernetes.io/component=controller --timeout=180s >>"$work/ingress.out" 2>&1 || {
-  echo "the ingress controller never became ready" >&2; tail -10 "$work/ingress.out" >&2; exit 3
-}
-# A ready controller pod is not a ready admission webhook: the first `helm install` after it can
-# still time out calling `validate.nginx.ingress.kubernetes.io`, which ended a run before it had
-# measured anything (M-317). The question is asked of the webhook itself -- a server-side dry run of
-# an Ingress is exactly the call the install makes.
-webhook=0
-for _ in $(seq 1 60); do
-  kubectl create ingress webhook-probe --class=nginx --rule="probe.invalid/=probe:80" \
-    --dry-run=server >>"$work/ingress.out" 2>&1 && { webhook=1; break; }
-  sleep 2
-done
-[ "$webhook" = 1 ] || { echo "the admission webhook never answered" >&2; tail -5 "$work/ingress.out" >&2; exit 3; }
-controller=$(kubectl -n ingress-nginx get deploy ingress-nginx-controller -o jsonpath='{.spec.template.spec.containers[0].image}')
+if [ "$CONTROLLER" = nginx ]; then
+  kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/deploy/static/provider/kind/deploy.yaml \
+    >"$work/ingress.out" 2>&1 || { echo "ingress-nginx did not apply" >&2; tail -5 "$work/ingress.out" >&2; exit 3; }
+  kubectl wait --namespace ingress-nginx --for=condition=ready pod \
+    --selector=app.kubernetes.io/component=controller --timeout=180s >>"$work/ingress.out" 2>&1 || {
+    echo "the ingress controller never became ready" >&2; tail -10 "$work/ingress.out" >&2; exit 3
+  }
+  # A ready controller pod is not a ready admission webhook: the first `helm install` after it can
+  # still time out calling `validate.nginx.ingress.kubernetes.io`, which ended a run before it had
+  # measured anything (M-317). The question is asked of the webhook itself -- a server-side dry run of
+  # an Ingress is exactly the call the install makes.
+  webhook=0
+  for _ in $(seq 1 60); do
+    kubectl create ingress webhook-probe --class=nginx --rule="probe.invalid/=probe:80" \
+      --dry-run=server >>"$work/ingress.out" 2>&1 && { webhook=1; break; }
+    sleep 2
+  done
+  [ "$webhook" = 1 ] || { echo "the admission webhook never answered" >&2; tail -5 "$work/ingress.out" >&2; exit 3; }
+  controller=$(kubectl -n ingress-nginx get deploy ingress-nginx-controller -o jsonpath='{.spec.template.spec.containers[0].image}')
+else
+  # Traefik's own chart with its defaults, as M-213 had them -- buffering off both ways, no body
+  # limit, a 60 s read timeout that this measurement never reaches. The image is pinned to the
+  # version measured there, the chart to a line that accepts it.
+  # websecure listens on 8443 in the pod and is published on the node's 443, which kind maps out;
+  # no Service, because nothing reaches it through one and a LoadBalancer would hold `--wait`.
+  { helm repo add traefik https://traefik.github.io/charts --force-update &&
+    helm install traefik traefik/traefik --version "$TRAEFIK_CHART" --namespace traefik --create-namespace \
+      --set image.tag="$TRAEFIK_TAG" --set ports.websecure.hostPort=443 --set service.enabled=false \
+      --wait --timeout 5m; } >"$work/ingress.out" 2>&1 || {
+    echo "Traefik did not install" >&2; tail -10 "$work/ingress.out" >&2; exit 3
+  }
+  controller="$(kubectl -n traefik get deploy traefik -o jsonpath='{.spec.template.spec.containers[0].image}'), chart $(helm -n traefik list -o json | sed -n 's/.*"chart":"\([^"]*\)".*/\1/p')"
+fi
 note "controller $controller"
 
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
@@ -111,7 +138,8 @@ helm install "$RELEASE" "$chart" \
   --set image.repository="${IMAGE%:*}" --set image.tag="${IMAGE##*:}" \
   --set auth.keys[0].id=ingresskey --set auth.keys[0].secret=ingresssecret \
   --set persistence.size=1Gi \
-  --set ingress.enabled=true --set ingress.className=nginx \
+  --set ingress.enabled=true --set ingress.className="$CONTROLLER" \
+  --set ingress.requirementsExpressedFor="$CONTROLLER" \
   --set "ingress.hosts[0].host=$HOST" \
   --set "ingress.hosts[0].paths[0].path=/" --set "ingress.hosts[0].paths[0].pathType=Prefix" \
   --set "ingress.tls[0].secretName=$HOST-tls" --set "ingress.tls[0].hosts[0]=$HOST" \
@@ -202,14 +230,18 @@ if [ "$routed" = 0 ]; then
   fail "the Ingress never routed /-/healthy to bochka (last answer $code)"
   kubectl describe ingress >&2
   kubectl get endpointslices -o wide >&2
-  kubectl -n ingress-nginx logs deploy/ingress-nginx-controller --tail=30 >&2
+  if [ "$CONTROLLER" = nginx ]; then
+    kubectl -n ingress-nginx logs deploy/ingress-nginx-controller --tail=30 >&2
+  else
+    kubectl -n traefik logs deploy/traefik --tail=30 >&2
+  fi
 fi
 
-through() { row "through ingress-nginx, $1" "$2" "https://$HOST:$PORT/photos/$2" --resolve "$HOST:$PORT:127.0.0.1" "$3"; }
-through "$MIB MiB, HTTP/1.1" body.bin --http1.1;  check "through ingress-nginx, $MIB MiB, HTTP/1.1" "$body_bytes"
-through "$MIB MiB, HTTP/2" body.bin --http2;      check "through ingress-nginx, $MIB MiB, HTTP/2" "$body_bytes"
-through "128 KiB, HTTP/1.1" small.bin --http1.1;  check "through ingress-nginx, 128 KiB, HTTP/1.1" $((128 * 1024))
-through "128 KiB, HTTP/2" small.bin --http2;      check "through ingress-nginx, 128 KiB, HTTP/2" $((128 * 1024))
+through() { row "through $NAME, $1" "$2" "https://$HOST:$PORT/photos/$2" --resolve "$HOST:$PORT:127.0.0.1" "$3"; }
+through "$MIB MiB, HTTP/1.1" body.bin --http1.1;  check "through $NAME, $MIB MiB, HTTP/1.1" "$body_bytes"
+through "$MIB MiB, HTTP/2" body.bin --http2;      check "through $NAME, $MIB MiB, HTTP/2" "$body_bytes"
+through "128 KiB, HTTP/1.1" small.bin --http1.1;  check "through $NAME, 128 KiB, HTTP/1.1" $((128 * 1024))
+through "128 KiB, HTTP/2" small.bin --http2;      check "through $NAME, 128 KiB, HTTP/2" $((128 * 1024))
 
 echo
 printf 'passed %d, failed %d\n' "$passed" "$failed"
