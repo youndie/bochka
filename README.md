@@ -306,6 +306,17 @@ the premises of the original brief that did not survive contact with the sources
   `BOCHKA_KEYS` would hold — `id:secret,id2:secret2`. A `Secret` holds that form and not the
   properties one, where the colon in `id:secret` would make the key id a property name; the Helm
   chart mounts it and uses the second.
+- **No time-limited credentials.** A key lives as long as the configuration that lists it, and a
+  bucket policy has no conditions on time. Read access that expires is a presigned `GET` signed
+  with SigV4, valid for up to seven days (`X-Amz-Expires` ≤ 604800), and that is the answer rather
+  than a stopgap. One trap on the way: boto3 pointed at its own `endpoint_url` presigns with
+  signature version 2 unless told otherwise, and this server refuses version 2 by name
+  (`400 InvalidRequest`, "Please use AWS4-HMAC-SHA256"). Ask for version 4:
+
+  ```python
+  s3 = boto3.client("s3", endpoint_url=..., config=Config(signature_version="s3v4"))
+  url = s3.generate_presigned_url("get_object", Params={"Bucket": b, "Key": k}, ExpiresIn=86400)
+  ```
 - **Not compared with anything.** The read path is measured — host, filesystem and spread included
   — but nothing here has been benchmarked *against another store*, and no number above should be
   read as one.
