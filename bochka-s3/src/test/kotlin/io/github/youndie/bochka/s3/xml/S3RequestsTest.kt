@@ -1,6 +1,8 @@
 package io.github.youndie.bochka.s3.xml
 
 import io.github.youndie.bochka.core.ObjectKey
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -111,6 +113,24 @@ class S3RequestsTest {
             """.trimIndent().toByteArray()
 
         assertFailsWith<XmlReader.MalformedXmlException> { S3Requests.parseDelete(body) }
+    }
+
+    @Test
+    fun `a completion written by Go's encoding xml reads as the ETags it carries`() {
+        // docs/spec/xml/go-encoding-xml-complete.txt, verbatim: rclone builds this body with Go's
+        // encoding/xml, which writes the quotes of a part's ETag as `&#34;`. Refused, the upload
+        // could never be completed (M-313); read, the ETag must come out with its quotes, because
+        // that is the form the part's ETag was handed out in.
+        val specDir =
+            System.getProperty("bochka.specDir")
+                ?: error("bochka.specDir is not set; the build has to point tests at docs/spec")
+        val body = Files.readAllBytes(Path.of(specDir, "xml/go-encoding-xml-complete.txt"))
+
+        val parts = S3Requests.parseCompleteMultipartUpload(body)
+
+        assertEquals(listOf(1, 2), parts.map { it.partNumber })
+        assertEquals("\"d41d8cd98f00b204e9800998ecf8427e\"", parts[0].eTag)
+        assertEquals("tab\there\nnl 'q' <&>", parts[1].eTag)
     }
 
     @Test
