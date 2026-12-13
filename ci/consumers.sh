@@ -735,6 +735,68 @@ DELTATLS
       fail "delta-rs over TLS: concurrent appends through the terminator"
       tail -12 "$work/deltatls.out" | sed 's/^/          /'
     fi
+
+    # boto3 through the same file (M-312). delta-rs does not send `Expect`, so the section above
+    # went through `deploy/nginx/nginx.conf` for months while that file broke every boto3 upload:
+    # it forwarded `Expect`, bochka answered `100 Continue`, and nginx relayed that as the final
+    # response. The first upload on a connection hung, or the next one did. So: boto3 at its
+    # defaults, two uploads in a row on one client, single-part and multipart - and the client is
+    # asked whether it actually sent `Expect`, because a check that stops exercising the header
+    # reads exactly like one that passes.
+    cat > "$work/expecttls.py" <<'EXPECTTLS'
+import os
+import time
+
+import boto3
+import urllib3
+from boto3.s3.transfer import TransferConfig
+from botocore.config import Config
+
+urllib3.disable_warnings()
+
+s3 = boto3.client(
+    "s3",
+    endpoint_url="https://127.0.0.1:443",
+    aws_access_key_id="bochkaadmin",
+    aws_secret_access_key="bochkasecret",
+    region_name="us-east-1",
+    verify=False,
+    # No retries: a retry on a fresh connection is exactly what hides a connection left waiting for
+    # a response that already went by. The short read timeout keeps a hang from costing minutes.
+    config=Config(retries={"max_attempts": 1, "mode": "standard"}, read_timeout=20),
+)
+sent_expect = []
+s3.meta.events.register(
+    "before-send.s3.*",
+    lambda request, **_: sent_expect.append(request.headers.get("Expect")) and None,
+)
+s3.create_bucket(Bucket="expect")
+
+files = {"single": 2 * 1024 * 1024, "multipart": 20 * 1024 * 1024}
+for name, size in files.items():
+    with open(f"/w/expect-{name}.bin", "wb") as f:
+        f.write(os.urandom(size))
+
+for name in ["single", "single", "multipart", "multipart"]:
+    start = time.monotonic()
+    key = f"{name}-{len(sent_expect)}"
+    s3.upload_file(f"/w/expect-{name}.bin", "expect", key, Config=TransferConfig(max_concurrency=1))
+    size = s3.head_object(Bucket="expect", Key=key)["ContentLength"]
+    assert size == files[name], f"{key} came back as {size} bytes, not {files[name]}"
+    print(f"{key}: {time.monotonic() - start:.1f}s", flush=True)
+
+expects = sum(1 for e in sent_expect if e == b"100-continue" or e == "100-continue")
+assert expects > 0, "boto3 sent no `Expect: 100-continue` at all; this run did not exercise the header"
+print(f"ok uploads=4 expect={expects}")
+EXPECTTLS
+    docker run --rm --network host -v "$work:/w" python:3.12-slim \
+      sh -c "pip install -q boto3 && python /w/expecttls.py" >"$work/expecttls.out" 2>&1
+    if grep -q '^ok ' "$work/expecttls.out"; then
+      pass "boto3 over TLS: two single-part and two multipart uploads in a row through the deployment's nginx, $(grep -o 'expect=[0-9]*' "$work/expecttls.out") requests carrying Expect"
+    else
+      fail "boto3 over TLS: uploads with Expect: 100-continue through the deployment's nginx"
+      tail -6 "$work/expecttls.out" | sed 's/^/          /'
+    fi
   fi
   docker rm -f bochka-consumers-tls >/dev/null 2>&1
   [ -n "${tls_server_pid:-}" ] && kill "$tls_server_pid" 2>/dev/null
