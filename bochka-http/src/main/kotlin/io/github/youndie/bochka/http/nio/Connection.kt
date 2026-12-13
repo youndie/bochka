@@ -36,6 +36,13 @@ public interface Connection : Closeable {
      * wait on.
      */
     public suspend fun awaitWritable()
+
+    /**
+     * Ends the sending half and keeps the receiving one: the first stage of closing in stages
+     * (RFC 9112 §9.6, `docs/spec/http/rfc9112-9.6-tear-down.txt`). The peer reads everything already
+     * written and then end-of-stream, while anything it is still sending can be read and dropped.
+     */
+    public fun shutdownOutput()
 }
 
 /** Non-blocking transport: readiness comes from [SelectorLoop], the coroutine suspends meanwhile. */
@@ -65,8 +72,21 @@ public class SelectorConnection(
 
     override suspend fun awaitWritable(): Unit = loop.awaitWritable(key)
 
+    override fun shutdownOutput() {
+        try {
+            channel.shutdownOutput()
+        } catch (_: java.io.IOException) {
+            // The peer has already gone, which is the state this was moving towards anyway.
+        }
+    }
+
     override fun close() {
         key.cancel()
         channel.close()
+        // A channel still registered with a selector is not closed by `close`: the JDK finishes the
+        // job when the selector next deregisters cancelled keys, and an idle selector sits in
+        // `select()` indefinitely. Until then the socket stays open with its output shut, and a
+        // client still writing into it blocks rather than being reset (M-322, seen as FIN-WAIT-2).
+        loop.wakeup()
     }
 }

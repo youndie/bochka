@@ -7,6 +7,8 @@ import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
@@ -138,6 +140,81 @@ class HttpServerTest {
             assertEquals("denied", body)
             assertFalse(handler.handleCalled.get(), "the body must never have been asked for")
             assertTrue(lines.any { it.equals("Connection: close", ignoreCase = true) })
+        }
+    }
+
+    @Test
+    fun `a client that sends its whole body before reading still gets the refusal`() {
+        // docs/spec/http/rfc9112-9.6-tear-down.txt:52-66 (M-322). A refusal from the head leaves
+        // the body unread, and most clients — http.client, botocore, s3cmd — read the answer only
+        // after they have finished sending. Once the socket buffers fill, such a client blocks on
+        // a write the server will never read, and the refusal sits unread in its own input. The
+        // size is the point here rather than a proof by volume: anything that fits in the two
+        // socket buffers goes through either way, which is why the small bodies elsewhere in this
+        // file never showed it.
+        val bodyBytes = 16 * 1024 * 1024
+        val handler =
+            Recording(screenWith = { HttpResponse(400, "Bad Request", body = "KeyTooLongError".toByteArray()) })
+
+        HttpServer(handler).use { server ->
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress("127.0.0.1", server.boundPort), 2000)
+                socket.soTimeout = 5000
+                val sent =
+                    CompletableFuture.runAsync {
+                        val out = socket.getOutputStream()
+                        out.write(
+                            "PUT /photos/k HTTP/1.1\r\nHost: h\r\nContent-Length: $bodyBytes\r\n\r\n".toByteArray(),
+                        )
+                        val chunk = ByteArray(64 * 1024)
+                        repeat(bodyBytes / chunk.size) { out.write(chunk) }
+                        out.flush()
+                    }
+                // Bounded, so that a server which stops reading fails this test instead of hanging
+                // the run: closing the socket at the end of `use` is what frees a blocked writer.
+                val finished = runCatching { sent.get(10, TimeUnit.SECONDS) }
+                assertTrue(
+                    finished.isSuccess,
+                    "the client could not finish sending its body: ${finished.exceptionOrNull()}",
+                )
+
+                val reader = BufferedReader(InputStreamReader(socket.getInputStream(), StandardCharsets.ISO_8859_1))
+                val (lines, body) = readResponse(reader)
+                assertEquals("HTTP/1.1 400 Bad Request", lines.first())
+                assertEquals("KeyTooLongError", body)
+                assertFalse(handler.handleCalled.get(), "the refused body must never reach the handler")
+            }
+        }
+    }
+
+    @Test
+    fun `a client that never stops sending is let go after the linger time`() {
+        // The other half of the same section: the server reads on "until it receives a corresponding
+        // close by the client", and a client announcing a terabyte never sends one. Draining is a
+        // courtesy with a clock on it, or a refusal by header costs the upload after all (§1.2).
+        val handler = Recording(screenWith = { HttpResponse(403, "Forbidden") })
+
+        HttpServer(handler).use { server ->
+            server.lingerTime = java.time.Duration.ofMillis(200)
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress("127.0.0.1", server.boundPort), 2000)
+                val sending =
+                    CompletableFuture.runAsync {
+                        val out = socket.getOutputStream()
+                        val terabyte = 1L shl 40
+                        val head = "PUT /photos/k HTTP/1.1\r\nHost: h\r\nContent-Length: $terabyte\r\n\r\n"
+                        out.write(head.toByteArray())
+                        val chunk = ByteArray(64 * 1024)
+                        while (true) out.write(chunk)
+                    }
+                // Ends only by the server letting go: a reset makes the next write throw. Ten
+                // seconds is fifty times the linger, and a server reading for ever never gets there.
+                val ended = runCatching { sending.get(10, TimeUnit.SECONDS) }.exceptionOrNull()
+                assertTrue(
+                    ended is java.util.concurrent.ExecutionException,
+                    "the client was still sending ten seconds after its body was refused: $ended",
+                )
+            }
         }
     }
 
