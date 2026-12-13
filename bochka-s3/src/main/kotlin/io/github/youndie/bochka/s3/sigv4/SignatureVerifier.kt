@@ -115,6 +115,13 @@ public class SignatureVerifier(
         val header =
             request.header("authorization")
                 ?: return Result.Anonymous
+        // Version 2 in the header, `AWS <key>:<signature>`, refused by the name it is refused by in
+        // the URL (M-314, M-318), and not as a malformed version 4 header: the client is not sending
+        // version 4 badly, it is sending another version. Matched on its scheme alone, so a header
+        // that is no AWS signature at all stays malformed.
+        if (header.startsWith(V2_SCHEME)) {
+            return Result.Failure(S3Error.UNSUPPORTED_SIGNATURE_VERSION, "signature version 2 in the header")
+        }
 
         val authorization =
             try {
@@ -352,6 +359,9 @@ public class SignatureVerifier(
     }
 
     public companion object {
+        /** The scheme of a version 2 `Authorization` header, `AWS <key>:<signature>` (M-318). */
+        private const val V2_SCHEME = "AWS "
+
         /**
          * 15 minutes, the same window the reference server allows (`cmd/globals.go:98`). Wider
          * makes a stolen request replayable for longer; narrower starts refusing honest clients

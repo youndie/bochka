@@ -313,6 +313,31 @@ class SignatureVerifierTest {
     }
 
     @Test
+    fun `a header signed with version 2 is refused by the same name as the url`() {
+        // docs/spec/s3-signing-vectors/header-v2/request: what boto3 1.44.23 sends with
+        // `signature_version="s3"` — `Authorization: AWS <key>:<signature>` and a `Date`
+        // (docs/spec/reference/botocore-auth.py, `HmacV1Auth`). It was never anonymous: parsing the
+        // header refused it first. But it was refused as a malformed version 4 header, while S3
+        // answers version 2 in either form with the one InvalidRequest (M-318).
+        val lines = Files.readAllLines(specDir.resolve("s3-signing-vectors/header-v2/request"))
+        val target = "/" + lines[0].substringAfter("://").substringAfter('/')
+        val headers =
+            listOf("Host" to "127.0.0.1:9000") +
+                lines.drop(1).filter { ':' in it }.map { it.substringBefore(':') to it.substringAfter(": ") }
+        val request = CanonicalRequest.Request(method = "GET", path = target, query = "", headers = headers)
+
+        val failure = assertIs<SignatureVerifier.Result.Failure>(verifierAt().verify(request))
+        assertEquals(S3Error.UNSUPPORTED_SIGNATURE_VERSION, failure.error)
+
+        // Named by its scheme, not by "anything that is not version 4": a header that is no AWS
+        // signature at all is still a malformed one.
+        val bearer = headers.filterNot { it.first == "Authorization" } + ("Authorization" to "Bearer abc")
+        val other = request.copy(headers = bearer)
+        val malformed = assertIs<SignatureVerifier.Result.Failure>(verifierAt().verify(other))
+        assertEquals(S3Error.AUTHORIZATION_HEADER_MALFORMED, malformed.error)
+    }
+
+    @Test
     fun `a presigned url with a changed signature is refused`() {
         val request = presignedRequest("get-default-expiry")
         val tampered =
