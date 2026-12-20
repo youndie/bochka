@@ -17,6 +17,37 @@ python3 ci/mutation.py bochka-http/build/reports/pitest/mutations.xml
 модуля идёт минутами, а сузить его — единственный способ задать вопрос про **одну** правку
 и получить ответ сегодня.
 
+## `bochka-s3`: kaputt и только изменённые строки
+
+`bochka-s3` с M-323 мутируется не pitest, а [kaputt](https://github.com/youndie/kaputt) — форком,
+который ставит мутанты в IR компилятора, а не в байткод. Вопрос другой: не «что в модуле можно
+сломать», а **«что в моей правке можно сломать так, чтобы ни один тест не упал»**.
+
+```bash
+git fetch origin main
+./gradlew :bochka-s3:mutationTest                                   # строки, изменённые от origin/main
+./gradlew :bochka-s3:mutationTest -Pmutation.tests=XmlReaderTest    # то же, только этим классом тестов
+./gradlew :bochka-s3:mutationTest -Pmutation.since=<ref>            # от другой базы
+./gradlew :bochka-s3:mutationTest -Pmutation.changedLines=false     # все мутанты тронутых файлов
+```
+
+Отчёт — `bochka-s3/build/reports/mutation-test/`, и каждый выживший назван строкой и подменой
+исходника (`XmlReader.kt:194 replaced "quot" with ""`). Без изменений от базы мутантов ноль, и
+прогон говорит об этом словами — `No mutations to run for :bochka-s3.`, — а не зелёным отчётом.
+
+Почему этот модуль и почему так. На `XmlReader` и `SignatureVerifier` pitest положил 42 мутанта из
+254 на строки за концом файла — та же грабля номеров строк встроенного кода, что ниже, — и ещё два
+на `Intrinsics`. Повтор трёх недавних правок (#199, M-314, #203) дал у kaputt 89 мутантов на
+изменённых строках за 37 с со всем набором модуля и за 5 с с тремя классами тестов; разбор выживших —
+M-324. Весь модуль, без базы (так он шёл в пробе), — 4074 мутанта за 127 с
+на маке в три потока. Чего kaputt не умеет: границ у диапазонов `Char` (`'a'..'f'`) — их pitest находил
+(youndie/kaputt#2). Корзин из `ci/mutation.py` у него нет: правила `ci/mutation-scope.txt` для файлов
+`bochka-s3` (`S3Documents`, `PostForm`, `PostPolicy`, `S3Router`) остались от отчётов pitest и к
+kaputt не применяются.
+
+Остальные модули — на pitest: задача у обоих инструментов называется `mutationTest`, и модуль
+берёт один.
+
 ## Почему процента здесь нет
 
 Мутационный процент — такое же число ни о чём, как процент покрытия, и по причине, которую видно
