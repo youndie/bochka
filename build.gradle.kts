@@ -145,35 +145,6 @@ subprojects {
             }
         }
 
-        // The same arguments, to the JVMs pitest forks. A minion is not the `Test` task and gets
-        // nothing from it: without this the suite fails inside one with no mutation applied, pitest
-        // refuses to mutate a suite that fails on its own, and `mutationTest` stops before it starts.
-        plugins.withId("io.github.youndie.sborka.mutation") {
-            @Suppress("UNCHECKED_CAST")
-            val profile = rootProject.extra["bochkaJvmArgs"] as List<String>
-            extensions.configure<io.github.youndie.sborka.MutationOptions>("sborkaMutation") {
-                forkJvmArgs.addAll(profile)
-                forkJvmArgs.add("-Dbochka.expectedJvmArgs=${profile.joinToString(" ")}")
-                forkJvmArgs.add(
-                    "-Dbochka.repoRoot=${rootProject.layout.projectDirectory.asFile.absolutePath}",
-                )
-                forkJvmArgs.add(
-                    "-Dbochka.specDir=${
-                        rootProject.layout.projectDirectory
-                            .dir("docs/spec")
-                            .asFile.absolutePath
-                    }",
-                )
-                forkJvmArgs.add("-Djdk.httpclient.allowRestrictedHeaders=host")
-                forkJvmArgs.add(
-                    "-Dbochka.expectedJunit=${
-                        rootProject.libs.versions.junit
-                            .get()
-                    }",
-                )
-            }
-        }
-
         tasks.withType<Test>().configureEach {
             @Suppress("UNCHECKED_CAST")
             val profile = rootProject.extra["bochkaJvmArgs"] as List<String>
