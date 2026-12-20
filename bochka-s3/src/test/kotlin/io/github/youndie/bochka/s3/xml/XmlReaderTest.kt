@@ -151,6 +151,65 @@ class XmlReaderTest {
     }
 
     @Test
+    fun `the five predefined entities are the characters they stand for`() {
+        // XML 1.0 §4.6: amp, lt, gt, apos and quot are recognized whether declared or not. Three of
+        // them stood in tests before M-324; `quot` and `apos` could be dropped from the reader and
+        // nothing failed.
+        assertEquals("&<>'\"", textOf("&amp;&lt;&gt;&apos;&quot;"))
+    }
+
+    @Test
+    fun `every end of every range in Char is a character, and its neighbour outside is not`() {
+        // docs/spec/xml/xml-1.0-char-ref.txt, [2] Char:
+        // #x9 | #xA | #xD | [#x20-#xD7FF] | [#xE000-#xFFFD] | [#x10000-#x10FFFF].
+        // Each pair below stands on one edge: the first is inside, the second one step outside.
+        val edges =
+            listOf(
+                0x9 to 0x8,
+                0xA to 0xB,
+                0xD to 0xC,
+                0xD to 0xE,
+                0x20 to 0x1F,
+                0xD7FF to 0xD800,
+                0xE000 to 0xDFFF,
+                0xFFFD to 0xFFFE,
+                0x10000 to 0xFFFF,
+                0x10FFFF to 0x110000,
+            )
+        for ((inside, outside) in edges) {
+            val hex = inside.toString(16)
+            assertEquals(String(Character.toChars(inside)), textOf("&#x$hex;"), "&#x$hex; is a Char")
+            refused("&#x${outside.toString(16)};")
+        }
+    }
+
+    @Test
+    fun `every end of the digit ranges is a digit`() {
+        // [66] CharRef: [0-9]+ and [0-9a-fA-F]+, each range taken at both of its ends.
+        assertEquals("\t", textOf("&#9;"))
+        assertEquals("\n", textOf("&#x0a;"))
+        assertEquals("ÿ", textOf("&#xff;"))
+        assertEquals("ÿ", textOf("&#xFF;"))
+        assertEquals("ª", textOf("&#xAA;"))
+        assertEquals("ª", textOf("&#xaa;"))
+        assertEquals("9", textOf("&#x39;"))
+        assertEquals("\n", textOf("&#10;"))
+    }
+
+    @Test
+    fun `the longest reference that can name a character is read, and one digit more is refused`() {
+        // U+10FFFF is seven decimal digits and six hexadecimal ones; the reader decides whether a
+        // reference fits an Int by its significant digits, so seven must pass and eight must be
+        // refused as a reference rather than fail as a number.
+        assertEquals("\uDBFF\uDFFF", textOf("&#1114111;"))
+        assertEquals("\uDBFF\uDFFF", textOf("&#00001114111;"))
+        refused("&#1114112;")
+        refused("&#11141110;")
+        refused("&#x80000000;") // past Int.MAX_VALUE: a NumberFormatException if it were parsed
+        refused("&#x7FFFFFFF;")
+    }
+
+    @Test
     fun `a doctype is still refused`() {
         // Unchanged and deliberately so: an empty element carries no information, a DOCTYPE is an
         // instruction to go and fetch something.
