@@ -16,6 +16,9 @@ pluginManagement {
                 // `ru.workinprogress` any more, and a filter naming a group the server is never asked
                 // about reads as a dependency that is still there.
                 includeGroupByRegex("io\\.github\\.youndie.*")
+                // kaputt's plugin marker (M-323): a marker's group is the plugin id, and the fork kept
+                // the original's, `dev.pott.kaputt`.
+                includeGroup("dev.pott.kaputt")
             }
         }
         gradlePluginPortal()
