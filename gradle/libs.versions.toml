@@ -3,7 +3,7 @@
 # The compiler comes with them: the `wip` catalog this sborka release publishes carries `kotlin`,
 # so there is no Kotlin version in this file to drift from the rest of the portfolio. The note that
 # stood here — 2.4.10 being the last stable and 2.4.20 a release candidate — had outlived itself.
-sborka = "0.5.0.142"
+sborka = "0.5.0.146"
 # The Gradle wrapper and the JDK 25 toolchain are the portfolio's, not this repository's choice: the
 # Gradle version is decided by `gradle` in sborka's published catalog, and the wrapper here follows it
 # (youndie/sborka#129).
@@ -13,11 +13,6 @@ sborka = "0.5.0.142"
 # the default, the style shifts when the plugin is bumped — which is exactly when nobody reads the
 # diff.
 ktlint = "1.8.0"
-# Mutation testing of `bochka-s3` (M-323): the portfolio's fork of kaputt, from its `snapshots` branch.
-# It mutates the Kotlin IR rather than the bytecode, so its mutants are the source's and sit on lines
-# that exist (pitest put 42 of 254 mutants of `XmlReader` and `SignatureVerifier` past the end of their
-# file), and it can limit a run to the lines a branch changed. The plugin id is the original's, and so is the marker's group.
-kaputt = "0.1.0.4"
 ktlintGradle = "14.2.0"
 # Benchmarks. kotlinx-benchmark drives JMH; JMH is what actually measures.
 benchmark = "0.5.0"
@@ -76,7 +71,6 @@ sborkaJvm = { id = "io.github.youndie.sborka.jvm", version.ref = "sborka" }
 sborkaLint = { id = "io.github.youndie.sborka.lint", version.ref = "sborka" }
 sborkaPublish = { id = "io.github.youndie.sborka.publish", version.ref = "sborka" }
 sborkaMutation = { id = "io.github.youndie.sborka.mutation", version.ref = "sborka" }
-kaputt = { id = "dev.pott.kaputt", version.ref = "kaputt" }
 # JMH needs its state classes open; Kotlin classes are final by default.
 ktlint = { id = "org.jlleitschuh.gradle.ktlint", version.ref = "ktlintGradle" }
 benchmark = { id = "org.jetbrains.kotlinx.benchmark", version.ref = "benchmark" }

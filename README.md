@@ -250,9 +250,9 @@ Five levels, because each is blind to what the others catch:
   when the grace period runs out. Both have to end with the client finishing on its own default
   retries and every object identical, compared by downloading them rather than by trusting the
   `ETag` the server remembers;
-- **the code, broken on purpose** — [`ci/mutation.py`](ci/mutation.py) over a pitest run, asking
-  what can be changed without a single test noticing. Its answer is a list of survivors and never a
-  percentage; the first run said that removing **both** `fsync` calls leaves all 779 tests green,
+- **the code, broken on purpose** — `mutationTest` (kaputt, through sborka's convention), asking
+  what in a change can be broken without a single test noticing. Its answer is a list of survivors
+  and never a percentage; the first run, still on pitest, said that removing **both** `fsync` calls leaves all 779 tests green,
   because a `SIGKILL` kills a process and the page cache belongs to the machine
   ([docs/mutation.md](docs/mutation.md)).
 
